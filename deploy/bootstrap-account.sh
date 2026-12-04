@@ -9,10 +9,11 @@ for cmd in nginx certbot systemctl runuser curl; do command -v "$cmd" >/dev/null
 nginx -t
 site=/etc/nginx/sites-available/deribit-account
 enabled=/etc/nginx/sites-enabled/zz-deribit-account
-for path in "$site" "$enabled" /etc/systemd/system/account-http.service /etc/systemd/system/deribit-login.service /etc/deribit-login/configuration.yml /etc/deribit-login/users.yml /etc/deribit-account/oauth-public.pem /root/deribit-account-oauth-client.txt; do
+for path in "$site" "$enabled" /etc/systemd/system/account-http.service /etc/systemd/system/deribit-login.service /etc/deribit-login/configuration.yml /etc/deribit-login/users.yml /etc/deribit-account/oauth-public.pem /etc/deribit-account/credentials.json /root/deribit-account-oauth-client.txt; do
     if [[ -e "$path" || -L "$path" ]]; then echo "Existing file: $path. Refusing to overwrite. See PRIVATE_ACCOUNT_OAUTH.md."; exit 1; fi
 done
-if nginx -T 2>/dev/null | grep -Eq 'server_name[^;]*account\.ricadel\.com'; then
+nginx_config=$(nginx -T 2>/dev/null)
+if grep -Eq 'server_name[^;]*account\.ricadel\.com' <<< "$nginx_config"; then
     echo "An account.ricadel.com virtual host already exists; inspect it first."; exit 1
 fi
 if ! getent ahostsv4 account.ricadel.com >/dev/null; then echo "Create the account DNS A record first."; exit 1; fi
@@ -24,7 +25,7 @@ if ! command -v authelia >/dev/null; then
     key=$(mktemp)
     trap 'rm -f "$key"' EXIT
     curl -fsSL https://www.authelia.com/keys/authelia-security.gpg -o "$key"
-    fingerprint=$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="fpr"{print $10; exit}')
+    fingerprint=$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="pub"{primary=1; next} $1=="fpr" && primary {print $10; primary=0}')
     if [[ "$fingerprint" != "192085915BD608A458AC58DCE461FA1531286EEA" ]]; then
         echo "Unexpected Authelia signing key. Stop and verify official documentation."; exit 1
     fi
