@@ -1,0 +1,130 @@
+"""OAuth-protected, loopback-only HTTP transport for the private account tools.
+
+Authelia issues tokens; PyJWT verifies RFC 9068 access tokens. This service is
+NOT an authorization server and cannot accept a password or Deribit key over HTTP.
+"""
+import logging
+from pathlib import Path
+
+import jwt
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+from mcp.server.auth.provider import AccessToken
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+import uvicorn
+
+import private_server as private
+
+ISSUER = 'https://account.ricadel.com'
+RESOURCE = ISSUER + '/mcp'
+CLIENT_ID = 'deribit-account-chatgpt'
+OWNER = 'owner'
+SCOPES = ('openid', 'profile')
+PUBLIC_KEY = Path('/etc/deribit-account/oauth-public.pem')
+METADATA_PATH = '/.well-known/oauth-protected-resource'
+MAX_TOKEN_LENGTH = 8192
+
+
+class OwnerTokenVerifier:
+    """Reject missing, expired, wrong-resource, wrong-client or other-user tokens."""
+
+    def __init__(self, public_key):
+        if not isinstance(public_key, RSAPublicKey) or public_key.key_size < 2048:
+            raise ValueError('A trusted RSA public key of at least 2048 bits is required.')
+        self.key = public_key
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if not isinstance(token, str) or not 1 <= len(token) <= MAX_TOKEN_LENGTH:
+            return None
+        try:
+            header = jwt.get_unverified_header(token)
+            # Do not accept OIDC ID tokens or algorithm/key selection by a caller.
+            if (header.get('alg') != 'RS256'
+                    or str(header.get('typ','')).lower() not in ('at+jwt','application/at+jwt')
+                    or any(k in header for k in ('jku','jwk','x5u','crit'))):
+                return None
+            claims = jwt.decode(token, self.key, algorithms=['RS256'], issuer=ISSUER,
+                audience=RESOURCE, options={'require':['iss','aud','exp','iat','sub','client_id','jti','scope','preferred_username']})
+            if claims['client_id'] != CLIENT_ID or claims['preferred_username'] != OWNER:
+                return None
+            if (not isinstance(claims['sub'],str) or not claims['sub']
+                    or not isinstance(claims['jti'],str) or not claims['jti']
+                    or not isinstance(claims['scope'],str)):
+                return None
+            # Access token lifetime is intentionally short. Reject malformed or
+            # unexpectedly long-lived credentials even if cryptographically signed.
+            iat, exp = claims['iat'], claims['exp']
+            if type(iat) is not int or type(exp) is not int or not 0 < exp-iat <= 3600:
+                return None
+            scopes = claims['scope'].split()
+            if not set(SCOPES).issubset(scopes):
+                return None
+            return AccessToken(token=token,client_id=CLIENT_ID,subject=claims['sub'],
+                scopes=scopes,expires_at=exp,resource=RESOURCE,claims={'iss':ISSUER})
+        except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError):
+            return None
+
+
+async def metadata(request):
+    # Publish exact issuer spelling: Pydantic URL normalization can insert a
+    # trailing slash not present in the issuer's discovery document or JWT.
+    return JSONResponse({'resource':RESOURCE,'authorization_servers':[ISSUER],
+                         'scopes_supported':[ *SCOPES, 'offline_access'],
+                         'bearer_methods_supported':['header'],
+                         'resource_name':'Deribit Account'},
+                        headers={'Cache-Control':'no-store'})
+
+
+class NoStore:
+    def __init__(self, app):
+        self.app=app
+    async def __call__(self, scope, receive, send):
+        async def send_private(message):
+            if message['type']=='http.response.start':
+                headers=[(k,v) for k,v in message.get('headers',[]) if k.lower() not in (b'cache-control',b'pragma')]
+                headers.extend([(b'cache-control',b'no-store'),(b'pragma',b'no-cache')])
+                message={**message,'headers':headers}
+            await send(message)
+        await self.app(scope,receive,send_private)
+
+
+def build_server(verifier):
+    mcp=FastMCP('Deribit Account', instructions=private.mcp.instructions,
+        host='127.0.0.1',port=8788,stateless_http=True,json_response=True,
+        log_level='WARNING',max_request_body_size=65536,
+        auth=AuthSettings(issuer_url=ISSUER,resource_server_url=RESOURCE,
+                          required_scopes=list(SCOPES),validate_token_resource=True),
+        token_verifier=verifier,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
+            allowed_hosts=['account.ricadel.com','account.ricadel.com:443','127.0.0.1:8788'],
+            allowed_origins=[ISSUER,'https://chatgpt.com']))
+    for fn in (private.get_account_summary,private.get_account_positions,private.get_account_snapshot):
+        mcp.add_tool(fn,annotations=private.READ,
+            meta={'securitySchemes':[{'type':'oauth2','scopes':list(SCOPES)}]})
+    return mcp
+
+
+def build_app(verifier):
+    app=build_server(verifier).streamable_http_app()
+    # Canonical resource metadata at both the RFC 9728 path and root fallback.
+    for path in (METADATA_PATH,METADATA_PATH+'/mcp'):
+        app.router.routes.insert(0,Route(path,metadata,methods=['GET']))
+    app.add_middleware(NoStore)
+    return app
+
+
+def main():
+    # Missing/malformed trusted public key prevents the service from starting.
+    key=serialization.load_pem_public_key(PUBLIC_KEY.read_bytes())
+    app=build_app(OwnerTokenVerifier(key))
+    logging.getLogger('mcp').setLevel(logging.WARNING)
+    uvicorn.run(app,host='127.0.0.1',port=8788,access_log=False,log_level='warning',
+                proxy_headers=False,server_header=False)
+
+
+if __name__=='__main__':
+    main()
