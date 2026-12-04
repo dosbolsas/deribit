@@ -1,6 +1,22 @@
-# Deribit Live — private read-only MCP connector (v0.3.0)
+# Deribit Live — private read-only MCP connector (v0.4.0)
 
 Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The connector exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data. Anonymous Position Builder simulations accept user-supplied hypothetical BTC option and perpetual positions and balances.
+
+## Start a fresh ChatGPT conversation
+
+Select or mention the installed Deribit Live plugin in the new chat. The MCP server now exposes `get_usage_guide` plus the twelve existing financial tools. Tool descriptions, typed input schemas, structured output schemas and initialization instructions are delivered by MCP, so a client does not need the repository README or an earlier conversation. A client can call the local usage guide to retrieve a versioned workflow, units, output interpretation, recovery guidance and examples without fetching prices.
+
+For a simple quote, use the relevant market-data tool directly. For income research, discover live contracts, verify actual size/depth and timestamps, evaluate complete hypothetical portfolios and stress test them before ranking explicit candidates. The connector does not know your real holdings, preferences, margin account or fee tier. Supply relevant inputs explicitly; examples are synthetic and not defaults for your account.
+
+### Agent-facing contracts
+
+- `tool_contracts.py`: Pydantic input/output models, descriptions, constraints and units. Nested positions, trade sets and scenarios have explicit schemas; options use signed BTC option notional, perpetuals signed USD notional. Existing engine keys are preserved; optional/unavailable output fields may appear as null. The underlying financial calculations are unchanged.
+- `agent_guide.py`: server-wide instructions and a local callable guide covering discovery, workflow, interpretation, limitations and error recovery.
+- `agent_eval_cases.json`: 12 realistic fresh-chat prompts with example tool arguments and expected interpretation criteria. Example dates/instruments are placeholders; a live test must discover listed contracts. These are evaluation cases, **not measured LLM performance**.
+- `test_tool_contracts.py`: validates schema descriptions, input/output contracts, examples, and fresh stdio MCP discovery with no conversation context.
+- `smoke_mcp.py`: calls all 13 tools through an actual MCP client and validates structured results against their discovered output schemas; uses public data and synthetic portfolios only.
+
+For manual fresh-chat evaluation, run prompts from the evaluation cases in separate conversations with the plugin selected. Check tool choice, argument units, missing-input handling, error recovery and reported risk. Automated schema and protocol tests cannot guarantee that an AI always chooses or interprets a tool correctly. Never share credentials or account identifiers. The endpoint remains unauthenticated; upstream risk calls transmit modeled positions/equity to Deribit.
 
 ## Start locally
 
@@ -60,6 +76,7 @@ Do not paste an example hostname as your actual endpoint. Keep the server/tunnel
 
 | Tool | Purpose |
 | --- | --- |
+| `get_usage_guide` | Local versioned tool workflow, units, output interpretation and recovery guidance |
 | `get_market` | BTC index, inverse perpetual quote and funding |
 | `scan_options` | Screen inverse BTC options by expiry, put/call, OTM distance, gross size and estimated net premium per day / funded collateral |
 | `get_option_quote` | Live individual order book, Greeks, IV, native and USD-equivalent bids/asks, visible depth, hypothetical VWAP and fee-adjusted credits/costs |
@@ -157,11 +174,12 @@ git pull --ff-only
 .venv/bin/python -m unittest -v
 .venv/bin/python smoke_position_builder.py
 .venv/bin/python smoke_stress.py
+.venv/bin/python smoke_mcp.py
 systemctl restart deribit-live
 systemctl status deribit-live --no-pager
 ```
 
-The smoke tests submit only synthetic positions to Deribit, not actual holdings, and place no trades. Run each step successfully before restarting; leave the old running process alone if tests fail. Refresh the connected ChatGPT plugin tools (12 expected); the HTTPS URL and Nginx/systemd configuration are unchanged.
+The smoke tests submit only synthetic positions to Deribit, not actual holdings, and place no trades. Run each step successfully before restarting; leave the old running process alone if tests fail. Refresh the connected ChatGPT plugin tools (13 expected); the HTTPS URL and Nginx/systemd configuration are unchanged.
 
 ## Files and verification
 
