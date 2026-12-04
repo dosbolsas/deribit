@@ -1,6 +1,6 @@
-# Deribit Live — private read-only MCP connector (v0.1.0)
+# Deribit Live — private read-only MCP connector (v0.2.0)
 
-Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The initial deployment exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data.
+Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The connector exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data.
 
 ## Start locally
 
@@ -64,10 +64,28 @@ Do not paste an example hostname as your actual endpoint. Keep the server/tunnel
 | `scan_options` | Screen inverse BTC options by expiry, put/call, OTM distance, gross size and estimated net premium per day / funded collateral |
 | `get_option_quote` | Live individual order book, Greeks, IV, native and USD-equivalent bids/asks, visible depth, hypothetical VWAP and fee-adjusted credits/costs |
 
+| `get_iv_rank` | BTC DVOL history with 30/90/365-day IV rank and empirical percentile, pagination, coverage and timestamps |
+| `get_realized_volatility` | 7/30/90-day annualized BTC/USD historical volatility from daily index observations |
+| `get_options_chain` | Complete listed put/call pairs by expiry, BTC bid/ask/mark, indicative USD equivalents, IV and modeled forward delta; paginated by strike |
+| `get_volatility_surface` | ATM term structure and estimated 10/25-delta put-minus-call skew and butterflies; optional strike grid, paginated by expiry |
+| `find_by_delta` | Model-based shortlist across expirations, then verify actual exchange Greeks and requested-size bid/ask depth |
+
 Example prompts after connection:
 - "Use Deribit Live to show the current BTC index, perpetual bid/ask and 8-hour funding."
 - "Scan inverse BTC puts expiring in 6–35 days, 5–20% out of the money, for 5 BTC notional. Rank by net opening premium per day. Recheck the top three order books and report timestamps, depth and estimated fills."
 - "Compare covered calls and cash-secured puts at similar moneyness and expiry. Show estimated opening credits, fully funded capital, and losses at expiry if BTC moves against the position."
+
+- "Show current DVOL, IV rank and percentile for 30, 90 and 365 days. Compare with 30-day realized volatility."
+- "Compare the 10- and 25-delta put skew across weekly and monthly inverse expirations."
+- "Find puts near -0.15 delta expiring in 7–35 days, verify depth for 5 BTC notional, and report net taker credits. Recheck quotes before use."
+- "Show the complete inverse BTC option chain for an available expiry, using pagination if necessary."
+
+## Analytics methodology
+
+- DVOL measures broad 30-day implied volatility; it is not the IV of an individual strike. IV rank uses the low/high range including the latest observation. Percentile is the share of prior daily closes strictly below the latest observation. Historical requests follow Deribit's continuation cursor; rank is withheld if daily coverage is below 90% or the range is flat. The latest daily candle may be incomplete.
+- Realized volatility uses the sample standard deviation of daily log changes in Deribit's BTC/USD index chart price averages, annualized using 365 days. The calculation uses completed UTC days at a fixed sampling time; incomplete or stale windows return null. Comparing DVOL with historical realized volatility is descriptive, not a forecast of the volatility risk premium.
+- Bulk option summaries use only the BTC inverse listings. Summary age, missing data and modeled forward delta are explicit. The surface interpolates OTM mark IV across log-moneyness for ATM, and across estimated absolute forward deltas for the wings. No extrapolation. Put-minus-call skew is in volatility points (positive means puts have higher IV). These marks are not tradable bid/ask IVs.
+- Delta search ranks a bounded shortlist using fresh order-book Black-Scholes delta, not account Net Transaction Delta. It is not an exhaustive exact-delta search or a probability-of-profit model. The fee-adjusted fill estimates use the requested BTC notional; sequential observations are not synchronized. Recheck quotes before trading. The bulk chain includes missing quotes as null rather than silently dropping the contract.
 
 ## Important interpretation and limitations
 
@@ -83,16 +101,22 @@ Example prompts after connection:
 
 - `server.py`: MCP tools using the official Python SDK (v1.30.0).
 - `market.py`: HTTP client, validation, pricing/fees, depth and scan calculations.
+- `analytics.py`: BTC inverse chain, DVOL, realized volatility, surface/skew and delta search.
+- `test_analytics.py`: mocked analytics and data-quality regression tests.
 - `smoke.py`: real public API smoke test (requires internet).
 - `test_market.py`: offline unit tests with synthetic/mock data.
 - `requirements.txt`: runtime dependencies.
 
-Development check: Python compilation and mocked unit tests ran for the original market engine in the build environment. The inverse-only MCP wrapper and smoke-test changes have not been runtime-tested. The build environment could not resolve Deribit's hostname, and the MCP SDK was not installed there; the real API smoke test, full MCP handshake and ChatGPT plugin installation have **not** been verified. Run the live smoke test and Inspector on the actual host before relying on it.
+Development check: Python compilation and 26 offline unit tests (12 market tests and 14 analytics tests) passed in the build environment. The build environment could not resolve Deribit's hostname, and the MCP SDK was not installed there; the real API smoke test, full MCP handshake and ChatGPT plugin installation have **not** been verified. Run the live smoke test and Inspector on the actual host before relying on it.
 
 ## Primary references
 
 - Deribit API: https://docs.deribit.com/
-- Linear USDC option specifications: https://support.deribit.com/hc/en-us/articles/31424932728093-Linear-USDC-Options
+- DVOL history: https://docs.deribit.com/api-reference/market-data/public-get_volatility_index_data
+- Index chart history: https://docs.deribit.com/api-reference/market-data/public-get_index_chart_data
+- Option summary: https://docs.deribit.com/api-reference/market-data/public-get_book_summary_by_currency
+- Exchange Greeks: https://docs.deribit.com/api-reference/market-data/public-ticker
+- Inspiration for analytics workflow (independent Python implementation): https://github.com/schoeffeljp/deribit-mcp
 - Fee schedule: https://support.deribit.com/hc/en-us/articles/25944746248989-Fees
 - OpenAI MCP server guide: https://developers.openai.com/plugins/build/mcp-server
 - OpenAI custom MCP: https://developers.openai.com/api/docs/guides/custom-mcp-server
