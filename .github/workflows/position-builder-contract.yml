@@ -1,7 +1,7 @@
 name: Position Builder tests
 on:
   push:
-    branches: [main, feature/position-builder, feature/spm-stress-hardening, feature/agent-tool-contracts]
+    branches: [main, feature/position-builder, feature/spm-stress-hardening, feature/agent-tool-contracts, feature/private-account-reader]
   pull_request:
     branches: [main]
   workflow_dispatch:
