@@ -1,7 +1,7 @@
 name: Position Builder tests
 on:
   push:
-    branches: [feature/position-builder]
+    branches: [main, feature/position-builder, feature/spm-stress-hardening]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,10 +26,13 @@ jobs:
           async def main():
               tools = await server.mcp.list_tools()
               names = {t.name for t in tools}
-              assert {'get_market','get_option_quote','simulate_portfolio','compare_portfolios'} <= names, names
+              assert {'get_market','get_option_quote','scan_options','get_iv_rank','get_realized_volatility','get_options_chain','get_volatility_surface','find_by_delta','simulate_portfolio','compare_portfolios','stress_portfolio','screen_income_candidates'} == names, names
               print(sorted(names))
           asyncio.run(main())
           PY
       - name: Live API smoke test (synthetic only)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: python smoke_position_builder.py
+      - name: Live synthetic S:PM joint stress and perpetual contract test
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: python smoke_stress.py
