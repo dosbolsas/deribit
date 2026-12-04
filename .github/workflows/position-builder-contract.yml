@@ -47,6 +47,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
       - name: Validate actual Authelia configuration with synthetic inputs
         run: |
           python - <<'PY'
@@ -69,4 +70,5 @@ jobs:
               (p/'users.yml').write_text(json.dumps(users))
               subprocess.run([str(p/'authelia'),'config','validate','--config',str(p/'configuration.yml')],check=True)
               print('Pinned Authelia binary accepted the generated configuration.')
+              subprocess.run(['python','smoke_account_oauth.py',str(p/'authelia'),str(p/'configuration.yml')],check=True)
           PY
