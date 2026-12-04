@@ -1,0 +1,35 @@
+name: Position Builder tests
+on:
+  push:
+    branches: [feature/position-builder]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q .
+      - run: python -m unittest -v
+      - name: Confirm MCP tool registration
+        run: |
+          python - <<'PY'
+          import asyncio, server
+          async def main():
+              tools = await server.mcp.list_tools()
+              names = {t.name for t in tools}
+              assert {'get_market','get_option_quote','simulate_portfolio','compare_portfolios'} <= names, names
+              print(sorted(names))
+          asyncio.run(main())
+          PY
+      - name: Live API smoke test (synthetic only)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: python smoke_position_builder.py

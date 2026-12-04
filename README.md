@@ -1,6 +1,6 @@
 # Deribit Live — private read-only MCP connector (v0.2.0)
 
-Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The connector exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data.
+Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The connector exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data. Anonymous Position Builder simulations accept user-supplied hypothetical positions and balances.
 
 ## Start locally
 
@@ -93,21 +93,51 @@ Example prompts after connection:
 - `quantity_btc` means underlying BTC notional, not BTC margin deposited. Both BTC option chains have 1 BTC contract multipliers, with fractional contracts subject to exchange minimums and increments. Fill simulation does not validate quantity increments or actual order eligibility; confirm in Deribit. Amount and price fields for other assets are not supported.
 - Native inverse premium × contemporaneous book BTC index gives a dollar-equivalent premium. Linear premium is USDC per BTC; assumes USDC = USD for comparison. Inverse and linear settlements differ, particularly in a crash. This is not a forecast of the USD value of a BTC premium held until expiry.
 - Default fee estimate: taker fee 3 bps of BTC index value, capped at 12.5% of premium. The `fee_bps` argument supports a separately verified rate; no fee tier or promotions are automatically inferred. Do not apply a maker discount to a marketable bid or ask. Maker orders are not guaranteed fills. Delivery fees, combo discounts, collateral costs, slippage beyond returned book depth, taxes and conversion costs are excluded.
-- `scan_options` ranks by opening premium, not profit. Funded capital reference is strike × BTC quantity for cash-secured puts or spot × BTC quantity for covered calls. Inverse BTC collateral is not equivalent to fully cash-secured USDC collateral; no liquidation or account margin calculator is implemented. No short-put or spread sizing is asserted to be safe. Separate legs cannot be assumed to fill atomically.
+- `scan_options` ranks by opening premium, not profit. Funded capital reference is strike × BTC quantity for cash-secured puts or spot × BTC quantity for covered calls. Inverse BTC collateral is not equivalent to fully cash-secured USDC collateral; Position Builder simulations are available for hypothetical BTC option portfolios, not verified account margin. No short-put or spread sizing is asserted to be safe. Separate legs cannot be assumed to fill atomically.
 - Depth-adjusted estimates sweep the visible book. If the requested amount cannot be filled in the returned levels, no full-size premium is shown. Matched comparisons omit a winner if either book is unavailable, stale, not open, insufficient depth, or timestamps differ by more than ten seconds.
-- Calls are serialised and paced conservatively. Fixed HTTPS upstream and allowlisted public methods only, no arbitrary URLs or private endpoints. If Deribit returns errors or the network fails, errors are returned rather than substituted prices. Public deployment needs additional operational rate limits, monitoring and security review. Do not add trading endpoints to this server casually.
+- Calls are serialised and paced conservatively. Fixed HTTPS upstreams and allowlisted public data/simulation methods only, no arbitrary URLs or private endpoints. If Deribit returns errors or the network fails, errors are returned rather than substituted prices. Public deployment needs additional operational rate limits, monitoring and security review. Do not add trading endpoints to this server casually.
+
+## Position Builder (experimental)
+
+The connector now uses the documented anonymous [Deribit Risk Calculation API](https://pb.deribit.com/docs) at https://panorama-server.drb-projects.com. It does not need a Deribit key. No order submission or private account reads. **User-supplied position amounts and modeled equity are sent to Deribit**; never send identifiers or credentials. Prefer a private MCP connection for sensitive portfolio inputs.
+
+- `simulate_portfolio`: full initial/maintenance margin and margin balance in USD, both utilization ratios, price-shock chart and optional ELP.
+- `compare_portfolios`: compare up to four explicit alternative trade sets using one fresh snapshot, full visible-book opening/closing fee estimates, equity accounting, utilization changes and optional ELP. At most eight unique option instruments per snapshot. Candidates are independent, not cumulative. No optimizer or leverage recommendation is implemented.
+
+Inputs: `balance_btc`, `balance_kind` ("cash" or "equity", default cash), `existing_positions` (list of exact inverse BTC option names and signed amounts, short negative), `margin_type` (default "s:pm"), optional `index_shifts` as decimal shifts (e.g. -0.5), optional `include_elp`. Comparisons add `candidates` as a list of objects with name and trades, with the same signed amount convention. Positive trade amount buys; negative sells. An example with synthetic collateral and positions:
+
+```json
+{
+  "balance_btc": 1.0,
+  "balance_kind": "equity",
+  "existing_positions": [{"instrument_name": "BTC-25DEC26-42000-P", "amount": -1.0}],
+  "margin_type": "s:pm",
+  "index_shifts": [-0.5, -0.25, 0, 0.25, 0.5]
+}
+```
+
+Replace the example instrument with a currently listed unexpired contract. For cash balance (wallet balance including opening premiums), the connector adds the signed current value of all open options to derive equity. If you supply current equity, no additional adjustment is made. For candidate trades, the change in cash (premium net of estimated fee) and in signed marked option value are both included. Premium is not instant profit. A live synthetic test confirmed the API's zero-shift margin balance corresponds to the supplied BTC equity; the full simulation checks this invariant.
+
+Only BTC collateral and BTC inverse options are supported in this initial integration. No linear options, futures, other assets, account positions, open orders or unmodeled liabilities. Margin mode defaults to segregated portfolio margin; cross modes model only the supplied BTC portfolio. Include every relevant open option. Book snapshots are sequential and bounded by timestamp/price coherence checks. Candidate premiums are hypothetical taker estimates, not atomic fills. No fee-tier inference, settlement fees or later P&L.
+
+The official API uses sticky-strike IV and fixed basis. ELP returns percentage shifts, converted here to approximate BTC index levels using the shared reference spot. Empty ELP means no point found in the discrete -100% to +500% search, not immunity from liquidation. Undefined ratios are null, never zero. The server refuses stale or incoherent snapshots and malformed responses; it never substitutes a theoretical margin estimate. The chart and ELP are experimental, not the actual account risk engine or a guarantee. A separate volatility-shock or future-time projection is not implemented.
+
+Run `python -m unittest -v` for offline regression tests and `python smoke_position_builder.py` for a synthetic live integration test. The smoke test uses no account information and submits no orders. Then restart the existing MCP server and refresh the ChatGPT plugin's tool list. No new plugin connection is needed if the existing endpoint is unchanged.
 
 ## Files and verification
 
 - `server.py`: MCP tools using the official Python SDK (v1.30.0).
 - `market.py`: HTTP client, validation, pricing/fees, depth and scan calculations.
 - `analytics.py`: BTC inverse chain, DVOL, realized volatility, surface/skew and delta search.
+- `position_builder.py`: anonymous risk API, portfolio cash/equity accounting and comparisons.
+- `test_position_builder.py`: offline regression tests.
+- `smoke_position_builder.py`: synthetic live integration check.
 - `test_analytics.py`: mocked analytics and data-quality regression tests.
 - `smoke.py`: real public API smoke test (requires internet).
 - `test_market.py`: offline unit tests with synthetic/mock data.
 - `requirements.txt`: runtime dependencies.
 
-Development check: Python compilation and 26 offline unit tests (12 market tests and 14 analytics tests) passed in the build environment. The build environment could not resolve Deribit's hostname, and the MCP SDK was not installed there; the real API smoke test, full MCP handshake and ChatGPT plugin installation have **not** been verified. Run the live smoke test and Inspector on the actual host before relying on it.
+Development verification: see GitHub Actions for current offline tests, MCP tool registration and synthetic live Position Builder smoke test results. Deployment on your actual MCP host and the refreshed ChatGPT connection still require verification. Run the smoke test and Inspector on the actual host before relying on it.
 
 ## Primary references
 
