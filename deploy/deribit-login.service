@@ -1,0 +1,22 @@
+[Unit]
+Description=Private Deribit Account local OAuth login
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=deribit-login
+Group=deribit-login
+ExecStart=/usr/bin/authelia --config /etc/deribit-login/configuration.yml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/deribit-login
+CapabilityBoundingSet=
+UMask=027
+
+[Install]
+WantedBy=multi-user.target
