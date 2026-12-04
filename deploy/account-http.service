@@ -1,0 +1,24 @@
+[Unit]
+Description=OAuth-protected Deribit Account MCP
+Wants=network-online.target
+After=network-online.target deribit-login.service
+
+[Service]
+Type=simple
+User=deribit-account
+Group=deribit-account
+WorkingDirectory=/opt/deribit-live
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/deribit-live/.venv/bin/python /opt/deribit-live/account_http.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+UMask=027
+
+[Install]
+WantedBy=multi-user.target
