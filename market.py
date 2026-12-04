@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 import httpx
 
 BASE = 'https://www.deribit.com/api/v2/public/'
-METHODS = {'get_index_price', 'ticker', 'get_instruments', 'get_instrument', 'get_book_summary_by_currency', 'get_order_book'}
+METHODS = {'get_index_price', 'ticker', 'get_instruments', 'get_instrument', 'get_book_summary_by_currency', 'get_order_book', 'get_volatility_index_data', 'get_index_chart_data'}
 OPTION = re.compile(r'^BTC(?:_USDC)?-\d{1,2}[A-Z]{3}\d{2}-\d+(?:D\d+)?-[CP]$')
 PERP = {'BTC-PERPETUAL', 'BTC_USDC-PERPETUAL'}
 Chain = Literal['inverse', 'linear', 'both']
