@@ -16,8 +16,9 @@ DEFAULT_SCENARIOS = [
     {'index_shift':-.20,'iv_shift_points':40.},
     {'index_shift':-.30,'iv_shift_points':60.},
     {'index_shift':-.50,'iv_shift_points':100.},
+    {'index_shift': .50,'iv_shift_points':60.},
 ]
-SCREEN_SCENARIOS = [DEFAULT_SCENARIOS[1], DEFAULT_SCENARIOS[2], DEFAULT_SCENARIOS[3]]
+SCREEN_SCENARIOS = [DEFAULT_SCENARIOS[2], DEFAULT_SCENARIOS[3], DEFAULT_SCENARIOS[4]]
 FORMULA_DOC = 'https://support.deribit.com/hc/en-us/articles/31424939096093-Inverse-Options'
 METHOD = ('Instantaneous shock at a fixed timestamp; all index/forward/perp mark prices scale '
           'proportionally (constant basis ratio), IV changes in absolute percentage points; '
@@ -182,6 +183,8 @@ def screen_income_candidates(balance_btc,existing_positions,candidates,balance_k
     if not isinstance(candidates,list) or not 1<=len(candidates)<=3:
         raise ValueError('Provide 1–3 explicit candidate trade sets.')
     parsed = parse_scenarios(SCREEN_SCENARIOS if scenarios is None else scenarios,maximum=4)
+    if not any(s < 0 and v > 0 for s,v in parsed) or not any(s > 0 and v > 0 for s,v in parsed):
+        raise ValueError('Income screen requires at least one downside and one upside price shock, both with higher IV.')
     if len(candidates)*len(parsed)>12:
         raise ValueError('At most 12 candidate/scenario valuations per request; split the comparison.')
     sets, names, labels = [],set(existing),set()
