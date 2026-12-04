@@ -10,32 +10,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Extract the documented API contract and check synthetic portfolio
+      - name: Check official API server using a synthetic portfolio
         run: |
           python - <<'PY'
-          import re, urllib.request, urllib.parse, json, time
-          base = 'https://pb.deribit.com/'
-          def get(url):
-              with urllib.request.urlopen(url, timeout=15) as res:
-                  return res.read(10000000).decode('utf-8')
-          doc = get(base+'docs')
-          path = re.search(r'<script[^>]+src="([^"]+)"',doc).group(1)
-          url=urllib.parse.urljoin(base,path)
-          assert url.startswith(base)
-          js=get(url)
-          i=js.index('ElpResponse:{')
-          j=js.index('paths={"/api/calculate_elp"')
-          print('SCHEMAS',js[max(0,i-3500):j][:26000])
-          print('PATHS',js[j:j+17000])
-          ts=int(time.time()*1000)
-          with urllib.request.urlopen('https://www.deribit.com/api/v2/public/get_index_price?index_name=btc_usd',timeout=12) as res:
-              index=json.load(res)['result']['index_price']
-          body=dict(positions=[dict(instrument_name='BTC',amount=1)],tickers={'BTC':dict(instrument_name='BTC',index_price=index,mark_price=index,underlying_price=index)},calculationTimestamp=ts,simulatedMarginType='s:pm')
-          for endpoint,extra in [('calculate_elp',{}),('calculate_chart',dict(chartLineType='mmRatio',indexShifts=[-.2,0,.2]))]:
+          import json, time, urllib.request, urllib.error
+          base = 'https://panorama-server.drb-projects.com/api/'
+          def get(method):
+              with urllib.request.urlopen('https://www.deribit.com/api/v2/public/'+method,timeout=12) as res:
+                  return json.load(res)['result']
+          spot = get('get_index_price?index_name=btc_usd')['index_price']
+          ins = get('get_instruments?currency=BTC&kind=option&expired=false')
+          now = int(time.time()*1000)
+          opt = min((i for i in ins if i['option_type']=='put' and now+7*86400000 < i['expiration_timestamp'] < now+60*86400000),key=lambda i: abs(i['strike']/spot-.85)+abs((i['expiration_timestamp']-now)/86400000-21)/100)
+          name = opt['instrument_name']
+          t=get('ticker?instrument_name='+name)
+          body=dict(positions=[dict(instrument_name='BTC',amount=1),dict(instrument_name=name,amount=-1)],tickers={'BTC':dict(instrument_name='BTC',index_price=spot,mark_price=spot,underlying_price=spot),name:{k:t[k] for k in ('instrument_name','index_price','mark_price','underlying_price','mark_iv')}},calculationTimestamp=int(time.time()*1000),simulatedMarginType='s:pm')
+          for endpoint,extra in [('calculate_elp',{}),('calculate_chart',dict(chartLineType='mmRatio',indexShifts=[-.5,-.25,0,.25,.5])),('calculate_chart',dict(chartLineType='im',indexShifts=[0])),('calculate_chart',dict(chartLineType='marginBalance',indexShifts=[0]))]:
+              req=urllib.request.Request(base+endpoint,data=json.dumps(body|extra).encode(),headers={'Content-Type':'application/json','Accept':'application/json'},method='POST')
               try:
-                  req=urllib.request.Request(base+'api/'+endpoint,data=json.dumps(body|extra).encode(),headers={'Content-Type':'application/json','Accept':'application/json'},method='POST')
-                  with urllib.request.urlopen(req,timeout=15) as res:
-                      print('PROBE',endpoint,res.status,res.read(100000).decode())
-              except Exception as exc:
-                  print('PROBE ERROR',endpoint,type(exc).__name__,str(exc))
+                  with urllib.request.urlopen(req,timeout=20) as res:
+                      print('PROBE',endpoint,extra,res.status,json.load(res))
+              except urllib.error.HTTPError as exc:
+                  print('PROBE ERROR',endpoint,exc.code,exc.read(4000).decode())
+                  raise
+          print('SYNTHETIC INPUT',json.dumps(body))
           PY
