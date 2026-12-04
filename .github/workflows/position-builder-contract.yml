@@ -10,32 +10,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Inspect official documentation (no credentials or account data)
+      - name: Inspect public documentation application
         run: |
           python - <<'PY'
-          import json, re, urllib.request, urllib.parse
-          url = 'https://pb.deribit.com/docs'
-          try:
-              with urllib.request.urlopen(urllib.request.Request(url, headers={'Accept': 'text/html, application/json'}), timeout=12) as res:
-                  print('HTTP', res.status, 'URL', res.geturl())
-                  doc = res.read(1000000).decode('utf-8')
-              print(doc[:18000])
-              paths = re.findall(r'["\x27]([^"\x27\s<>]*(?:openapi|swagger)[^"\x27\s<>]*\.json)["\x27]', doc, re.I)
-              for path in dict.fromkeys(paths + ['/openapi.json']):
-                  target = urllib.parse.urljoin(url, path)
-                  if urllib.parse.urlsplit(target).scheme != 'https' or urllib.parse.urlsplit(target).hostname not in {'pb.deribit.com', 'api.pb.deribit.com'}:
-                      continue
-                  try:
-                      with urllib.request.urlopen(target, timeout=12) as res:
-                          schema = json.load(res)
-                      if not isinstance(schema, dict) or 'paths' not in schema:
-                          continue
-                      print('Official schema:', target)
-                      print(json.dumps(schema)[:48000])
-                      break
-                  except Exception as exc:
-                      print('Schema unavailable:', target, type(exc).__name__)
-          except Exception as exc:
-              print('Documentation unavailable:', type(exc).__name__, str(exc))
-              raise
+          import re, urllib.request, urllib.parse
+          base = 'https://pb.deribit.com/'
+          def get(url):
+              with urllib.request.urlopen(url, timeout=15) as res:
+                  return res.read(10000000).decode('utf-8')
+          doc = get(base+'docs')
+          scripts = re.findall(r'<script[^>]+src="([^"]+)"',doc)
+          for path in scripts:
+              url=urllib.parse.urljoin(base,path)
+              if not url.startswith(base): continue
+              js=get(url)
+              print('Documentation script:',url, 'bytes',len(js))
+              patterns=[r'(?i)margin.chart',r'(?i)liquidation.price',r'(?i)openapi',r'(?i)api documentation',r'(?i)experimental api',r'(?i)https?://[^"\s\x27`]+deribit[^"\s\x27`]*',r'(?i)/api/[^"\s\x27`]+']
+              for pattern in patterns:
+                  print('PATTERN',pattern)
+                  matches=list(re.finditer(pattern,js))
+                  print('MATCH COUNT',len(matches))
+                  for m in matches[:35]:
+                      print(js[max(0,m.start()-450):m.end()+650])
           PY
