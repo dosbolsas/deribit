@@ -24,7 +24,7 @@ def fake_rpc(endpoint, body):
     shifts=body['indexShifts']
     line=body['chartLineType']
     equity=body['positions'][0]['amount']
-    values={'im':1000.,'mm':800.,'imRatio':.04,'mmRatio':.03,'marginBalance':equity*50000.}
+    values={'im':equity*50000.*.04,'mm':equity*50000.*.03,'imRatio':.04,'mmRatio':.03,'marginBalance':equity*50000.}
     return {'indexShifts':shifts,'values':[values[line]]*len(shifts)}
 
 
@@ -128,6 +128,91 @@ class PositionBuilderTests(unittest.TestCase):
     def test_stale_book_fails(self, rpc, clock):
         with self.assertRaisesRegex(RuntimeError,'Stale'):
             pb.snapshot([P])
+
+
+    def test_spm_only(self):
+        for mode in ('s:sm','x:pm','x:sm'):
+            with self.assertRaisesRegex(ValueError,'s:pm'):
+                pb.simulate_portfolio(5.,[],margin_type=mode)
+
+    def test_perp_usd_units_and_equity(self):
+        p = pb.PERP
+        snap = fake_snapshot()
+        snap['quotes'][p] = {'ticker':{'mark_price':50000.}}
+        self.assertEqual(pb.positions_map([dict(instrument_name=p,amount=10000.)]),{p:10000.})
+        for qty in (1.,10005.,.5):
+            with self.assertRaises(ValueError):
+                pb.positions_map([dict(instrument_name=p,amount=qty)])
+        with self.assertRaisesRegex(ValueError,'requires balance_kind=equity'):
+            pb.starting_equity(5.,'cash',{p:10000.},snap)
+        self.assertEqual(pb.starting_equity(5.,'equity',{p:10000.},snap),5.)
+        self.assertEqual(pb.position_mark_btc({p:10000.},snap),0.)
+
+    def test_perp_trade_uses_harmonic_average(self):
+        entry,fee,pnl = pb.perp_trade({'asks':[[50000.,5000.],[51000.,5000.]]},10000.,50500.,3.5)
+        expected = 10000/(5000/50000+5000/51000)
+        self.assertAlmostEqual(entry,expected)
+        self.assertAlmostEqual(fee,(5000/50000+5000/51000)*.00035)
+        self.assertAlmostEqual(pnl,10000*(1/expected-1/50500))
+        with self.assertRaisesRegex(ValueError,'Insufficient'):
+            pb.perp_trade({'asks':[[50000.,10.]]},10000.,50000.,3.5)
+
+    def test_perp_trade_has_no_option_premium(self):
+        p=pb.PERP
+        snap=fake_snapshot()
+        snap['quotes'][p] = dict(ticker=dict(index_price=50000.,mark_price=51000.),
+            book={'asks':[[50000.,20000.]]},timestamp_ms=snap['timestamp_ms'],source_url='test')
+        positions,equity,trade=pb.hypothetical_trade({}, {p:10000.},1.,snap)
+        self.assertEqual(positions,{p:10000.})
+        self.assertAlmostEqual(trade['net_premium_cash_flow_btc'],-.00007)
+        self.assertAlmostEqual(trade['perpetual_immediate_mark_pnl_btc'],10000*(1/50000-1/51000))
+        self.assertAlmostEqual(equity,1.+trade['perpetual_immediate_mark_pnl_btc']-.00007)
+        self.assertEqual(trade['estimated_fills'][0]['amount_unit'],'USD_notional')
+
+    def test_insolvent_ratio_not_safe(self):
+        self.assertEqual(pb.risk_status(-100.,-.5),('insolvent',True))
+        self.assertEqual(pb.risk_status(0.,None),('insolvent',True))
+        self.assertEqual(pb.risk_status(100.,-.1),('unknown',None))
+        self.assertEqual(pb.risk_status(None,.1),('unknown',None))
+        self.assertEqual(pb.risk_status(100.,1.),('maintenance_breach',True))
+
+    @patch('position_builder.rpc')
+    def test_abbreviated_scenario_checks_balance(self,rpc):
+        def fake(endpoint,body):
+            r=fake_rpc(endpoint,body)
+            if endpoint=='calculate_chart':
+                line=body['chartLineType']
+                if line=='marginBalance':r['values'][0]=-50.
+                if line in ('mmRatio','imRatio'):r['values'][0]=-.5
+            return r
+        rpc.side_effect=fake
+        out=pb.evaluate({P:-1.},5.,fake_snapshot(),'s:pm',[-.5,0.],full=False,include_elp=False)
+        self.assertEqual(out['scenarios'][0]['risk_status'],'insolvent')
+        self.assertTrue(out['scenarios'][0]['maintenance_limit_reached'])
+        self.assertIsNone(out['scenarios'][0]['maintenance_margin_pct'])
+
+    @patch('position_builder.rpc')
+    def test_abbreviated_current_balance_mismatch_fails(self,rpc):
+        def fake(endpoint,body):
+            r=fake_rpc(endpoint,body)
+            if endpoint=='calculate_chart' and body['chartLineType']=='marginBalance':
+                r['values']=[1.]*len(body['indexShifts'])
+            return r
+        rpc.side_effect=fake
+        with self.assertRaisesRegex(RuntimeError,'zero-shift'):
+            pb.evaluate({P:-1.},5.,fake_snapshot(),'s:pm',[0.],full=False,include_elp=False)
+
+    @patch('position_builder.rpc')
+    def test_current_breach_overrides_empty_elp(self,rpc):
+        def fake(endpoint,body):
+            if endpoint=='calculate_elp':return []
+            r=fake_rpc(endpoint,body)
+            if body['chartLineType']=='mmRatio':r['values']=[1.1]*len(body['indexShifts'])
+            return r
+        rpc.side_effect=fake
+        out=pb.evaluate({P:-1.},5.,fake_snapshot(),'s:pm',[0.],full=False)
+        self.assertTrue(out['current']['maintenance_limit_reached'])
+        self.assertTrue(out['liquidation']['current_liquidation_indicated'])
 
 
 if __name__=='__main__':
