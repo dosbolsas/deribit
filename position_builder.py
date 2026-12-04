@@ -351,6 +351,7 @@ def evaluate(positions, equity, snap, margin_type, shifts, full=True, include_el
                     # Preserve a known breach even if another field is inconsistent.
                     if breach is True:
                         row.update(risk_status=status,maintenance_limit_reached=True)
+        rows.append(row)
     current = rows[shifts.index(0.)]
     mb = current['margin_balance_usd']
     if mb is None or abs(mb-equity*snap['index']) > max(1.,equity*snap['index']*.02):
