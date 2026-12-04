@@ -38,7 +38,7 @@ def build_config(private_pem,client_hash,redirect_uri,random_secret=secrets.toke
         'authentication_backend': {'password_reset':{'disable':True},
             'password_change':{'disable':True},
             'file':{'path':str(LOGIN_DIR/'users.yml')}},
-        'access_control':{'default_policy':'deny'},
+        'access_control':{'default_policy':'deny','rules':[{'domain':'account.ricadel.com','policy':'deny'}]},
         'session':{'secret':random_secret(32),'name':'deribit_account_session',
             'expiration':'1h','inactivity':'10m','remember_me':'0',
             'cookies':[{'domain':'account.ricadel.com','authelia_url':ISSUER}]},
