@@ -1,0 +1,41 @@
+name: Position Builder contract check
+on:
+  push:
+    branches: [feature/position-builder]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect official documentation (no credentials or account data)
+        run: |
+          python - <<'PY'
+          import json, re, urllib.request, urllib.parse
+          url = 'https://pb.deribit.com/docs'
+          try:
+              with urllib.request.urlopen(urllib.request.Request(url, headers={'Accept': 'text/html, application/json'}), timeout=12) as res:
+                  print('HTTP', res.status, 'URL', res.geturl())
+                  doc = res.read(1000000).decode('utf-8')
+              print(doc[:18000])
+              paths = re.findall(r'["\x27]([^"\x27\s<>]*(?:openapi|swagger)[^"\x27\s<>]*\.json)["\x27]', doc, re.I)
+              for path in dict.fromkeys(paths + ['/openapi.json']):
+                  target = urllib.parse.urljoin(url, path)
+                  if urllib.parse.urlsplit(target).scheme != 'https' or urllib.parse.urlsplit(target).hostname not in {'pb.deribit.com', 'api.pb.deribit.com'}:
+                      continue
+                  try:
+                      with urllib.request.urlopen(target, timeout=12) as res:
+                          schema = json.load(res)
+                      if not isinstance(schema, dict) or 'paths' not in schema:
+                          continue
+                      print('Official schema:', target)
+                      print(json.dumps(schema)[:48000])
+                      break
+                  except Exception as exc:
+                      print('Schema unavailable:', target, type(exc).__name__)
+          except Exception as exc:
+              print('Documentation unavailable:', type(exc).__name__, str(exc))
+              raise
+          PY
