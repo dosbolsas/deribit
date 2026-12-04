@@ -1,7 +1,7 @@
 name: Position Builder tests
 on:
   push:
-    branches: [main, feature/position-builder, feature/spm-stress-hardening, feature/agent-tool-contracts, feature/private-account-reader]
+    branches: [main, feature/position-builder, feature/spm-stress-hardening, feature/agent-tool-contracts, feature/private-account-reader, feature/simple-account-oauth]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,3 +39,34 @@ jobs:
       - name: Live MCP tool contract smoke (synthetic only)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: python smoke_mcp.py
+  oauth-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate actual Authelia configuration with synthetic inputs
+        run: |
+          python - <<'PY'
+          import hashlib, json, pathlib, subprocess, tarfile, tempfile, urllib.request
+          import account_oauth_config as c
+          with tempfile.TemporaryDirectory() as d:
+              p=pathlib.Path(d)
+              asset=f'authelia-v{c.AUTHELIA_VERSION}-linux-amd64.tar.gz'
+              archive=p/asset
+              urllib.request.urlretrieve(f'https://github.com/authelia/authelia/releases/download/v{c.AUTHELIA_VERSION}/{asset}', archive)
+              assert hashlib.sha256(archive.read_bytes()).hexdigest()==c.AUTHELIA_SHA256_AMD64
+              with tarfile.open(archive) as t:
+                  members=[m for m in t.getmembers() if pathlib.Path(m.name).name=='authelia' and m.isfile()]
+                  assert len(members)==1
+                  (p/'authelia').write_bytes(t.extractfile(members[0]).read())
+              (p/'authelia').chmod(0o755)
+              key=subprocess.check_output(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048'],stderr=subprocess.DEVNULL,text=True)
+              config,users=c.make_configuration('synthetic-secret-not-a-real-key','synthetic-password-not-real',key,config_dir=p,state_dir=p)
+              (p/'configuration.yml').write_text(json.dumps(config))
+              (p/'users.yml').write_text(json.dumps(users))
+              subprocess.run([str(p/'authelia'),'config','validate','--config',str(p/'configuration.yml')],check=True)
+              print('Pinned Authelia binary accepted the generated configuration.')
+          PY
