@@ -50,7 +50,7 @@ def make_configuration(client_secret,password,private_key,callback=STABLE_CALLBA
             'password_change':{'disable':True},
             'file':{'path':str(config_dir/'users.yml')},
         },
-        'access_control':{'default_policy':'deny'},
+        'access_control':{'default_policy':'deny','rules':[{'domain':HOST,'policy':'one_factor','subject':['user:'+OWNER]}]},
         'session':{'secret':secrets.token_urlsafe(48),'inactivity':'10m','expiration':'1h','remember_me':'0',
             'cookies':[{'domain':HOST,'authelia_url':ISSUER}]},
         'regulation':{'max_retries':5,'find_time':'10m','ban_time':'30m'},
