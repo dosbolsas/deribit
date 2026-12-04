@@ -1,6 +1,6 @@
 # Deribit Live — private read-only MCP connector (v0.1.0)
 
-Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. Built to compare BTC-margined inverse and USDC-settled linear options for the same strike, expiry, option side and trade size. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data.
+Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The initial deployment exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data.
 
 ## Start locally
 
@@ -61,23 +61,20 @@ Do not paste an example hostname as your actual endpoint. Keep the server/tunnel
 | Tool | Purpose |
 | --- | --- |
 | `get_market` | BTC index, inverse perpetual quote and funding |
-| `scan_options` | Screen inverse and linear options by expiry, put/call, OTM distance, gross size and estimated net premium per day / funded collateral |
+| `scan_options` | Screen inverse BTC options by expiry, put/call, OTM distance, gross size and estimated net premium per day / funded collateral |
 | `get_option_quote` | Live individual order book, Greeks, IV, native and USD-equivalent bids/asks, visible depth, hypothetical VWAP and fee-adjusted credits/costs |
-| `compare_option_quotes` | Match exact strike, side and UTC expiry across both chains, confirm available depth for requested size and compare net taker credits |
 
 Example prompts after connection:
 - "Use Deribit Live to show the current BTC index, perpetual bid/ask and 8-hour funding."
-- "Scan both chains for puts expiring in 6–35 days, 5–20% out of the money, for 5 BTC notional. Rank by net opening premium per day. Recheck the top three order books and report timestamps, depth and estimated fills."
-- "Compare the same $48k put expiring December 11, 2026 on inverse and USDC options for 5 BTC, using current bids and depth. If no longer listed, report that rather than guessing."
+- "Scan inverse BTC puts expiring in 6–35 days, 5–20% out of the money, for 5 BTC notional. Rank by net opening premium per day. Recheck the top three order books and report timestamps, depth and estimated fills."
 - "Compare covered calls and cash-secured puts at similar moneyness and expiry. Show estimated opening credits, fully funded capital, and losses at expiry if BTC moves against the position."
-- "For non-Friday linear dailies, compare potential maker execution under the current Deribit fee promotion against inverse taker execution. Use the actual book and label the maker scenario hypothetical."
 
 ## Important interpretation and limitations
 
 - Fresh REST snapshots **on demand**, not a continuously streaming WebSocket connection. Order-book `timestamp` is supplied by Deribit; client retrieval time is also returned. Books older than 30 seconds, future timestamps more than 5 seconds ahead, missing timestamp or non-open books do not receive fill estimates. A quote may change instantly. Summary scans are indicative only, even when just fetched. The scan does not estimate probability of profit or risk-adjusted returns. It uses spot-relative moneyness, not delta. The default 6-day minimum admits a next-Friday expiry during the day on Friday; adjust as needed.
 - `quantity_btc` means underlying BTC notional, not BTC margin deposited. Both BTC option chains have 1 BTC contract multipliers, with fractional contracts subject to exchange minimums and increments. Fill simulation does not validate quantity increments or actual order eligibility; confirm in Deribit. Amount and price fields for other assets are not supported.
 - Native inverse premium × contemporaneous book BTC index gives a dollar-equivalent premium. Linear premium is USDC per BTC; assumes USDC = USD for comparison. Inverse and linear settlements differ, particularly in a crash. This is not a forecast of the USD value of a BTC premium held until expiry.
-- Default fee estimate: taker fee 3 bps of BTC index value, capped at 12.5% of premium. The `fee_bps` argument supports a separately verified rate; no fee tier or promotions are automatically inferred. Do not apply a maker discount to a marketable bid or ask. As documented on Dec 4, 2026, Deribit has a temporary 0 bps maker promotion for qualifying non-Friday linear daily expiries through Jan 31, 2027; verify eligibility and current rates before using it. Maker orders are not guaranteed fills. Delivery fees, combo discounts, collateral costs, slippage beyond returned book depth, taxes and conversion costs are excluded.
+- Default fee estimate: taker fee 3 bps of BTC index value, capped at 12.5% of premium. The `fee_bps` argument supports a separately verified rate; no fee tier or promotions are automatically inferred. Do not apply a maker discount to a marketable bid or ask. Maker orders are not guaranteed fills. Delivery fees, combo discounts, collateral costs, slippage beyond returned book depth, taxes and conversion costs are excluded.
 - `scan_options` ranks by opening premium, not profit. Funded capital reference is strike × BTC quantity for cash-secured puts or spot × BTC quantity for covered calls. Inverse BTC collateral is not equivalent to fully cash-secured USDC collateral; no liquidation or account margin calculator is implemented. No short-put or spread sizing is asserted to be safe. Separate legs cannot be assumed to fill atomically.
 - Depth-adjusted estimates sweep the visible book. If the requested amount cannot be filled in the returned levels, no full-size premium is shown. Matched comparisons omit a winner if either book is unavailable, stale, not open, insufficient depth, or timestamps differ by more than ten seconds.
 - Calls are serialised and paced conservatively. Fixed HTTPS upstream and allowlisted public methods only, no arbitrary URLs or private endpoints. If Deribit returns errors or the network fails, errors are returned rather than substituted prices. Public deployment needs additional operational rate limits, monitoring and security review. Do not add trading endpoints to this server casually.
@@ -90,7 +87,7 @@ Example prompts after connection:
 - `test_market.py`: offline unit tests with synthetic/mock data.
 - `requirements.txt`: runtime dependencies.
 
-Development check: Python compilation and mocked unit tests ran in the build environment. The build environment could not resolve Deribit's hostname, and the MCP SDK was not installed there; the real API smoke test, full MCP handshake and ChatGPT plugin installation have **not** been verified. Run the live smoke test and Inspector on the actual host before relying on it.
+Development check: Python compilation and mocked unit tests ran for the original market engine in the build environment. The inverse-only MCP wrapper and smoke-test changes have not been runtime-tested. The build environment could not resolve Deribit's hostname, and the MCP SDK was not installed there; the real API smoke test, full MCP handshake and ChatGPT plugin installation have **not** been verified. Run the live smoke test and Inspector on the actual host before relying on it.
 
 ## Primary references
 
