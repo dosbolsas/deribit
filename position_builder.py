@@ -1,4 +1,4 @@
-"""Read-only experimental Deribit Position Builder API for inverse BTC options.
+"""Read-only experimental Deribit Position Builder API for inverse BTC options and perpetuals.
 
 No credentials, account lookup, order submission, arbitrary URLs or local
 margin-model fallback. Hypothetical position amounts are sent to the official
@@ -384,6 +384,13 @@ def simulate_portfolio(balance_btc, existing_positions, balance_kind='cash',
     equity = starting_equity(balance_btc, balance_kind, existing, snap)
     return {**metadata(snap, margin_type), 'input_balance_kind': balance_kind,
             **evaluate(existing, equity, snap, margin_type, shifts, include_elp=include_elp)}
+
+
+def pct_change(before, after, key):
+    a,b = before.get(key),after.get(key)
+    if a is None or b is None or before['risk_status'] in ('unknown','insolvent') or after['risk_status'] in ('unknown','insolvent'):
+        return None
+    return b-a
 
 
 def compare_portfolios(balance_btc, existing_positions, candidates, balance_kind='cash',
