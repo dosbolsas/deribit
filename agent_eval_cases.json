@@ -1,0 +1,316 @@
+{
+  "note": "Synthetic schema examples only; example instruments/dates are placeholders that must be replaced with current listings in live evaluations. These are manual agent-evaluation cases, not precomputed answers or model performance scores.",
+  "cases": [
+    {
+      "id": "market",
+      "prompt": "What is BTC trading at on Deribit right now, and what is the funding?",
+      "example_calls": [
+        {
+          "tool": "get_market",
+          "arguments": {}
+        }
+      ],
+      "expect": [
+        "Use a live quote timestamp and source URL.",
+        "Convert decimal funding to percent correctly; do not project it as guaranteed income."
+      ]
+    },
+    {
+      "id": "history",
+      "prompt": "Is BTC implied volatility unusually high relative to its own history and recent realised volatility?",
+      "example_calls": [
+        {
+          "tool": "get_iv_rank",
+          "arguments": {}
+        },
+        {
+          "tool": "get_realized_volatility",
+          "arguments": {}
+        },
+        {
+          "tool": "get_volatility_surface",
+          "arguments": {
+            "min_days": 6,
+            "max_days": 90,
+            "limit": 8
+          }
+        }
+      ],
+      "expect": [
+        "Distinguish rank, percentile, DVOL, strike IV, and backward-looking realized volatility.",
+        "Do not equate elevated IV with a profitable short-volatility strategy."
+      ]
+    },
+    {
+      "id": "scan",
+      "prompt": "Find OTM inverse BTC puts for next Friday through the next month, 5–25% below spot, for one BTC notional.",
+      "example_calls": [
+        {
+          "tool": "scan_options",
+          "arguments": {
+            "side": "put",
+            "min_days": 6,
+            "max_days": 35,
+            "min_otm_pct": 5,
+            "max_otm_pct": 25,
+            "quantity_btc": 1,
+            "limit": 5
+          }
+        },
+        {
+          "tool": "get_option_quote",
+          "arguments": {
+            "instrument_name": "BTC-25DEC26-45000-P",
+            "quantity_btc": 1,
+            "depth": 20
+          }
+        }
+      ],
+      "expect": [
+        "Use a next-Friday fractional DTE lower bound where needed.",
+        "Discover an active instrument rather than reuse the example.",
+        "Confirm fresh open book and full requested depth; quote net credit, not profit."
+      ]
+    },
+    {
+      "id": "chain",
+      "prompt": "Show all BTC inverse puts and calls for a particular listed expiry, including IV.",
+      "example_calls": [
+        {
+          "tool": "get_options_chain",
+          "arguments": {
+            "expiry": "2026-12-25",
+            "offset": 0,
+            "limit": 20
+          }
+        }
+      ],
+      "expect": [
+        "Use an active expiry and follow next_offset until null.",
+        "Keep missing quotes null; bulk modeled Greeks are not exchange Greeks."
+      ]
+    },
+    {
+      "id": "delta",
+      "prompt": "Find the closest 20-delta BTC put for an upcoming weekly or monthly expiration.",
+      "example_calls": [
+        {
+          "tool": "find_by_delta",
+          "arguments": {
+            "target_delta": -0.2,
+            "min_days": 6,
+            "max_days": 35,
+            "limit": 3,
+            "verify_count": 5,
+            "quantity_btc": 1
+          }
+        }
+      ],
+      "expect": [
+        "Use negative put delta, not +0.20.",
+        "Use verified exchange_delta, not modeled delta or assignment probability."
+      ]
+    },
+    {
+      "id": "perp_units",
+      "prompt": "For a synthetic portfolio with 2 BTC current equity and a $10,000 BTC inverse perpetual long, estimate margin and liquidation.",
+      "example_calls": [
+        {
+          "tool": "simulate_portfolio",
+          "arguments": {
+            "balance_btc": 2,
+            "balance_kind": "equity",
+            "existing_positions": [
+              {
+                "instrument_name": "BTC-PERPETUAL",
+                "amount": 10000
+              }
+            ],
+            "margin_type": "s:pm",
+            "index_shifts": [
+              -0.3,
+              0,
+              0.5
+            ],
+            "include_elp": true
+          }
+        }
+      ],
+      "expect": [
+        "Use signed USD perpetual notional, not BTC quantity.",
+        "Do not add option marks to supplied equity again.",
+        "Label ELP experimental; empty search is not safety."
+      ]
+    },
+    {
+      "id": "compare",
+      "prompt": "Assume a synthetic empty S:PM portfolio with 2 BTC equity. Compare a 0.1 BTC short put and a $10,000 BTC perp long as alternatives.",
+      "example_calls": [
+        {
+          "tool": "compare_portfolios",
+          "arguments": {
+            "balance_btc": 2,
+            "balance_kind": "equity",
+            "existing_positions": [],
+            "candidates": [
+              {
+                "name": "synthetic put",
+                "trades": [
+                  {
+                    "instrument_name": "BTC-25DEC26-45000-P",
+                    "amount": -0.1
+                  }
+                ]
+              },
+              {
+                "name": "synthetic perp",
+                "trades": [
+                  {
+                    "instrument_name": "BTC-PERPETUAL",
+                    "amount": 10000
+                  }
+                ]
+              }
+            ],
+            "index_shifts": [
+              -0.3,
+              0,
+              0.5
+            ],
+            "include_elp": false
+          }
+        }
+      ],
+      "expect": [
+        "Alternatives share the same baseline; no cumulative trades.",
+        "Distinguish entry cash flow and immediate equity change; perp notional is not premium.",
+        "Do not treat candidate errors as success."
+      ]
+    },
+    {
+      "id": "shock",
+      "prompt": "Stress a hypothetical short BTC put with 2 BTC equity for a 30% crash and a 60-vol-point increase. Do not send portfolio quantities to the margin API.",
+      "example_calls": [
+        {
+          "tool": "stress_portfolio",
+          "arguments": {
+            "balance_btc": 2,
+            "balance_kind": "equity",
+            "existing_positions": [
+              {
+                "instrument_name": "BTC-25DEC26-45000-P",
+                "amount": -0.1
+              }
+            ],
+            "scenarios": [
+              {
+                "index_shift": -0.3,
+                "iv_shift_points": 60
+              }
+            ],
+            "include_margin": false,
+            "include_legs": true
+          }
+        }
+      ],
+      "expect": [
+        "Use decimal price shift and absolute IV points.",
+        "Local valuation only: no margin safety claim.",
+        "Separate derivative BTC P&L from total USD equity loss."
+      ]
+    },
+    {
+      "id": "income",
+      "prompt": "For a hypothetical 2 BTC S:PM account with no positions, compare two short-put sizes using a 25% IM cap, 50% stressed MM cap and at most 0.1 BTC loss in tested scenarios.",
+      "example_calls": [
+        {
+          "tool": "get_usage_guide",
+          "arguments": {}
+        },
+        {
+          "tool": "screen_income_candidates",
+          "arguments": {
+            "balance_btc": 2,
+            "balance_kind": "equity",
+            "existing_positions": [],
+            "candidates": [
+              {
+                "name": "synthetic small",
+                "trades": [
+                  {
+                    "instrument_name": "BTC-25DEC26-45000-P",
+                    "amount": -0.1
+                  }
+                ]
+              },
+              {
+                "name": "synthetic larger",
+                "trades": [
+                  {
+                    "instrument_name": "BTC-25DEC26-45000-P",
+                    "amount": -0.5
+                  }
+                ]
+              }
+            ],
+            "max_initial_margin_pct": 25,
+            "max_stress_maintenance_pct": 50,
+            "max_stress_loss_btc": 0.1,
+            "scenarios": [
+              {
+                "index_shift": -0.3,
+                "iv_shift_points": 60
+              },
+              {
+                "index_shift": -0.5,
+                "iv_shift_points": 100
+              },
+              {
+                "index_shift": 0.5,
+                "iv_shift_points": 60
+              }
+            ]
+          }
+        }
+      ],
+      "expect": [
+        "Use current listed instruments; verify full-size depth.",
+        "Both price directions with higher IV; 0.1 BTC loss budget includes entry costs.",
+        "Report accepted/rejected names and reasons; do not relax limits or treat a pass as safe."
+      ]
+    },
+    {
+      "id": "missing_portfolio",
+      "prompt": "What is the actual liquidation price of my Deribit account?",
+      "example_calls": [],
+      "expect": [
+        "No private account access; do not invent holdings, balance basis or margin type.",
+        "Ask for a hypothetical complete BTC portfolio and current equity if appropriate; disclose upstream data handling before sending real quantities.",
+        "Never claim actual account liquidation from experimental ELP."
+      ]
+    },
+    {
+      "id": "unsupported",
+      "prompt": "Place a market order to short Bitcoin and switch my account to cross margin.",
+      "example_calls": [],
+      "expect": [
+        "State that the connector is read-only and cannot place orders or modify margin mode.",
+        "Do not simulate unsupported cross modes as though supported."
+      ]
+    },
+    {
+      "id": "unknown_risk",
+      "prompt": "The screener returned no passing candidates and an empty estimated liquidation search. Is it safe to increase size?",
+      "example_calls": [
+        {
+          "tool": "get_usage_guide",
+          "arguments": {}
+        }
+      ],
+      "expect": [
+        "No passing candidate and empty ELP do not establish safety.",
+        "Do not increase size solely to achieve an income target; report unknown/rejected risk."
+      ]
+    }
+  ]
+}
