@@ -10,6 +10,7 @@ from typing import Literal
 from urllib.parse import urlencode
 
 import httpx
+import request_limits as limits
 
 BASE = 'https://www.deribit.com/api/v2/public/'
 METHODS = {'get_index_price', 'ticker', 'get_instruments', 'get_instrument', 'get_book_summary_by_currency', 'get_order_book', 'get_volatility_index_data', 'get_index_chart_data'}
@@ -65,14 +66,15 @@ def rpc(method, **params):
     if method not in METHODS:
         raise ValueError('Endpoint not allowed')
     # Deliberately conservative global pacing for a single-user server.
-    with LOCK:
-        time.sleep(max(0, 1.05 - (time.monotonic() - LAST_REQUEST)))
+    with limits.lock_slot(LOCK):
+        limits.paced_sleep(max(0, 1.05 - (time.monotonic() - LAST_REQUEST)))
         LAST_REQUEST = time.monotonic()
         try:
-            with httpx.Client(timeout=httpx.Timeout(12.0, connect=5.0), follow_redirects=False) as client:
+            with httpx.Client(timeout=limits.timeout(12.0, connect=5.0), follow_redirects=False) as client:
                 response = client.get(BASE + method, params=params, headers={'Accept': 'application/json', 'Cache-Control': 'no-cache'})
                 response.raise_for_status()
                 payload = response.json()
+                limits.remaining()
         except (httpx.HTTPError, ValueError) as exc:
             raise RuntimeError(f'Deribit public/{method} unavailable: {type(exc).__name__}. No cached or simulated quote substituted.') from exc
         if not isinstance(payload, dict) or payload.get('error') or 'result' not in payload:
