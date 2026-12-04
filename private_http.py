@@ -15,6 +15,8 @@ from pathlib import Path
 
 import httpx
 import uvicorn
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
@@ -113,7 +115,7 @@ class AutheliaVerifier:
                     return None
                 subject,exp,scopes=result
                 return AccessToken(token=token,client_id=CLIENT_ID,subject=subject,
-                    scopes=scopes,expires_at=exp,resource=RESOURCE)
+                    scopes=scopes,expires_at=exp,resource=RESOURCE,claims={'iss':ISSUER})
         except (httpx.HTTPError,ValueError,TypeError):
             return None
 
@@ -132,13 +134,27 @@ def build_mcp(verifier):
     return mcp
 
 
+def build_app(mcp):
+    # Pydantic URL parsing in SDK metadata can append a trailing slash to a
+    # root issuer; RFC 9207 requires an exact match to the IdP's issuer.
+    # Replace only the public discovery route; the SDK owns all MCP auth.
+    app=mcp.streamable_http_app()
+    async def metadata(request):
+        return JSONResponse({'resource':RESOURCE,'authorization_servers':[ISSUER],
+            'scopes_supported':SCOPES,'bearer_methods_supported':['header'],
+            'resource_name':'Deribit Account'},headers={'Cache-Control':'no-store'})
+    app.router.routes.insert(0,Route('/.well-known/oauth-protected-resource/mcp',metadata,methods=['GET']))
+    app.router.routes.insert(0,Route('/.well-known/oauth-protected-resource',metadata,methods=['GET']))
+    return app
+
+
 def main():
     # Missing credentials fail closed before serving. No account data read here.
     account.credentials()
     mcp=build_mcp(AutheliaVerifier(load_secret()))
     for name in ('httpx','httpcore'):
         logging.getLogger(name).setLevel(logging.WARNING)
-    uvicorn.run(mcp.streamable_http_app(),host='127.0.0.1',port=8788,
+    uvicorn.run(build_app(mcp),host='127.0.0.1',port=8788,
         access_log=False,log_level='warning',proxy_headers=False)
 
 
