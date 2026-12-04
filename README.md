@@ -1,6 +1,6 @@
-# Deribit Live — private read-only MCP connector (v0.2.0)
+# Deribit Live — private read-only MCP connector (v0.3.0)
 
-Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The connector exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data. Anonymous Position Builder simulations accept user-supplied hypothetical positions and balances.
+Fetch on-demand BTC market snapshots directly from the production Deribit public REST API. The connector exposes only BTC-margined inverse options and the BTC inverse perpetual. Premiums and settlement are in BTC, with contemporaneous USD equivalents for analysis. Linear comparison logic remains in the internal library for future use but is not exposed as an MCP tool. No browser scraping, account login, Deribit API credentials, wallet, order submission, withdrawal or private account data. Anonymous Position Builder simulations accept user-supplied hypothetical BTC option and perpetual positions and balances.
 
 ## Start locally
 
@@ -97,39 +97,82 @@ Example prompts after connection:
 - Depth-adjusted estimates sweep the visible book. If the requested amount cannot be filled in the returned levels, no full-size premium is shown. Matched comparisons omit a winner if either book is unavailable, stale, not open, insufficient depth, or timestamps differ by more than ten seconds.
 - Calls are serialised and paced conservatively. Fixed HTTPS upstreams and allowlisted public data/simulation methods only, no arbitrary URLs or private endpoints. If Deribit returns errors or the network fails, errors are returned rather than substituted prices. Public deployment needs additional operational rate limits, monitoring and security review. Do not add trading endpoints to this server casually.
 
-## Position Builder (experimental)
+## Position Builder and S:PM stress tests (experimental)
 
-The connector now uses the documented anonymous [Deribit Risk Calculation API](https://pb.deribit.com/docs) at https://panorama-server.drb-projects.com. It does not need a Deribit key. No order submission or private account reads. **User-supplied position amounts and modeled equity are sent to Deribit**; never send identifiers or credentials. Prefer a private MCP connection for sensitive portfolio inputs.
+The connector uses the documented anonymous [Deribit Risk Calculation API](https://pb.deribit.com/docs) at https://panorama-server.drb-projects.com. It does not need a Deribit key. No order submission or private account reads. **User-supplied hypothetical positions and modeled equity are sent to Deribit for margin calculations**; never send identifiers or credentials. Prefer a private MCP connection for sensitive inputs.
 
-- `simulate_portfolio`: full initial/maintenance margin and margin balance in USD, both utilization ratios, price-shock chart and optional ELP.
-- `compare_portfolios`: compare up to four explicit alternative trade sets using one fresh snapshot, full visible-book opening/closing fee estimates, equity accounting, utilization changes and optional ELP. At most eight unique option instruments per snapshot. Candidates are independent, not cumulative. No optimizer or leverage recommendation is implemented.
+| Tool | Purpose |
+| --- | --- |
+| `simulate_portfolio` | S:PM initial/maintenance margin, balance, utilisation, spot-only shocks and optional estimated liquidation price (ELP) |
+| `compare_portfolios` | Compare up to four independent explicit trade sets on shared books, net entry cash flow and margin utilisation |
+| `stress_portfolio` | Joint instantaneous index and IV shocks, BTC and USD equity changes, and optional synthetic-market S:PM calculations |
+| `screen_income_candidates` | Rank up to three explicit trade sets by net opening cash flow after rejecting any that fail supplied margin/risk limits |
 
-Inputs: `balance_btc`, `balance_kind` ("cash" or "equity", default cash), `existing_positions` (list of exact inverse BTC option names and signed amounts, short negative), `margin_type` (default "s:pm"), optional `index_shifts` as decimal shifts (e.g. -0.5), optional `include_elp`. Comparisons add `candidates` as a list of objects with name and trades, with the same signed amount convention. Positive trade amount buys; negative sells. An example with synthetic collateral and positions:
+### Position units and balances
+
+Only BTC collateral, BTC inverse options and `BTC-PERPETUAL` are supported. Only S:PM (`s:pm`) is supported for risk calculations. Standard and cross modes are rejected until separately validated, rather than silently switching models. No linear options, dated futures, other assets, account positions, open orders or unmodeled liabilities.
+
+`existing_positions` and candidate `trades` are lists of objects with `instrument_name` and signed `amount`. Positive = long/buy; negative = short/sell. For options, amount is **BTC option notional**, in multiples of 0.1 BTC. For BTC-PERPETUAL, amount is **USD notional**, in multiples of $10 (e.g. +50000 means a $50,000 long, not 50,000 BTC). For existing perps, `balance_kind="equity"` is mandatory: the supplied current equity must include all marked position P&L. For options-only portfolios, cash mode adds signed marked option value to cash; equity mode makes no additional adjustment. Include every relevant position and liability.
+
+For candidate trades, the connector walks displayed depth and estimates fees separately for options (default 3 bps capped at 12.5% of premium) and perps (default 3.5 bps on BTC value of fill). Perp entry uses a harmonic average of fill prices; inverse P&L is signed USD notional times (1 / entry - 1 / exit). Perp notional is not premium. Option premiums are not immediate profit: equity includes the change in signed option marks and any immediate perp mark P&L. There is no automatic fee-tier inference, no funding forecast, no delivery fees, and no guarantee of atomic execution.
+
+### Risk and scenario interpretation
+
+The spot-only chart/ELP uses upstream sticky-strike IV and fixed basis. ELP returns percentage shifts, converted into approximate BTC index levels; an empty result is not proof of safety. Nonpositive margin balance is marked insolvent even if a returned ratio is negative or null. Unknown or invalid ratios cannot pass risk screening. Both full and abbreviated comparisons verify that the zero-shift S:PM margin balance agrees with modeled equity.
+
+Joint scenarios specify `index_shift` as a decimal (e.g. -0.3 = -30%) and `iv_shift_points` as **absolute** volatility percentage points (+60 means 80% IV becomes 140%). No time shift. Index, forward and perp mark scale proportionally; IV has an explicit 1% floor. Options use Deribit's published inverse Black-Scholes formula (equivalent to Black-76 divided by the forward); zero shock preserves observed marks. Nonzero shocks use the theoretical shifted mark versus the original observed mark, and per-leg output shows the difference between the original mark and base model. The reported BTC derivative P&L is separate from total USD equity change due to collateral depreciation/appreciation.
+
+For positive shocked equity, the connector sends the synthetic market tickers and new equity to Position Builder, requests IM, MM and margin balance with zero additional index shift, and validates the balance. This is **experimental**, not the actual account risk engine and not a prediction of the liquidation path. Nonpositive equity is flagged without an API call. Unavailable or inconsistent margin is unknown, not safe. Set `include_margin=false` for local pricing only (no modeled positions/equity sent to Position Builder; public order books still fetched). No time decay, future funding, liquidity-at-shock, path-dependent liquidation or volatility probability model.
+
+Example (synthetic only; substitute a currently listed contract):
 
 ```json
 {
-  "balance_btc": 1.0,
+  "balance_btc": 2.0,
   "balance_kind": "equity",
-  "existing_positions": [{"instrument_name": "BTC-25DEC26-42000-P", "amount": -1.0}],
-  "margin_type": "s:pm",
-  "index_shifts": [-0.5, -0.25, 0, 0.25, 0.5]
+  "existing_positions": [
+    {"instrument_name": "BTC-25DEC26-42000-P", "amount": -1.0},
+    {"instrument_name": "BTC-PERPETUAL", "amount": 10000.0}
+  ],
+  "scenarios": [
+    {"index_shift": -0.3, "iv_shift_points": 60},
+    {"index_shift": -0.5, "iv_shift_points": 100},
+    {"index_shift": 0.5, "iv_shift_points": 60}
+  ]
 }
 ```
 
-Replace the example instrument with a currently listed unexpired contract. For cash balance (wallet balance including opening premiums), the connector adds the signed current value of all open options to derive equity. If you supply current equity, no additional adjustment is made. For candidate trades, the change in cash (premium net of estimated fee) and in signed marked option value are both included. Premium is not instant profit. A live synthetic test confirmed the API's zero-shift margin balance corresponds to the supplied BTC equity; the full simulation checks this invariant.
+The income screener uses explicit independent candidate trade sets, a shared snapshot, positive net opening cash flow, default current IM cap 25%, default scenario MM cap 50%, optional maximum BTC mark-to-market loss (including entry costs) and optional minimum ELP distance in either direction. Default stress cases are -30%/+60 IV, -50%/+100 IV, +50%/+60 IV, and zero. Custom cases must include both downside and upside price shocks with higher IV. Unknown margin, insolvency or a breach fails the screen; when an ELP distance is requested, unknown/no-point results fail too. It is not a market-wide optimizer, expected-profit model or trade recommendation. It is valid to return no passing candidates. The defaults are illustrative limits, not validated safe thresholds.
 
-Only BTC collateral and BTC inverse options are supported in this initial integration. No linear options, futures, other assets, account positions, open orders or unmodeled liabilities. Margin mode defaults to segregated portfolio margin; cross modes model only the supplied BTC portfolio. Include every relevant open option. Book snapshots are sequential and bounded by timestamp/price coherence checks. Candidate premiums are hypothetical taker estimates, not atomic fills. No fee-tier inference, settlement fees or later P&L.
+### Production protections
 
-The official API uses sticky-strike IV and fixed basis. ELP returns percentage shifts, converted here to approximate BTC index levels using the shared reference spot. Empty ELP means no point found in the discrete -100% to +500% search, not immunity from liquidation. Undefined ratios are null, never zero. The server refuses stale or incoherent snapshots and malformed responses; it never substitutes a theoretical margin estimate. The chart and ELP are experimental, not the actual account risk engine or a guarantee. A separate volatility-shock or future-time projection is not implemented.
+Maximum eight distinct instruments per shared snapshot; four ordinary comparison candidates, three income candidates and at most 12 candidate/scenario valuations per screen. Two active MCP operations per process; extra requests are rejected as busy. Each operation has a 45-second cooperative work budget checked between upstream calls; network phase timeouts and lock waits are capped by the remaining budget (not a hard wall-clock kill). Keep the existing Nginx rate limit. Public endpoints still lack authentication: use a private tunnel or authenticated endpoint before submitting sensitive portfolios.
 
-Run `python -m unittest -v` for offline regression tests and `python smoke_position_builder.py` for a synthetic live integration test. The smoke test uses no account information and submits no orders. Then restart the existing MCP server and refresh the ChatGPT plugin's tool list. No new plugin connection is needed if the existing endpoint is unchanged.
+### Update an existing VPS installation
+
+```bash
+cd /opt/deribit-live
+git pull --ff-only
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m unittest -v
+.venv/bin/python smoke_position_builder.py
+.venv/bin/python smoke_stress.py
+systemctl restart deribit-live
+systemctl status deribit-live --no-pager
+```
+
+The smoke tests submit only synthetic positions to Deribit, not actual holdings, and place no trades. Run each step successfully before restarting; leave the old running process alone if tests fail. Refresh the connected ChatGPT plugin tools (12 expected); the HTTPS URL and Nginx/systemd configuration are unchanged.
 
 ## Files and verification
 
 - `server.py`: MCP tools using the official Python SDK (v1.30.0).
 - `market.py`: HTTP client, validation, pricing/fees, depth and scan calculations.
 - `analytics.py`: BTC inverse chain, DVOL, realized volatility, surface/skew and delta search.
-- `position_builder.py`: anonymous risk API, portfolio cash/equity accounting and comparisons.
+- `position_builder.py`: anonymous S:PM risk API, option/perpetual accounting and comparisons.
+- `stress.py`: joint spot/IV scenarios and explicit risk-constrained candidate screening.
+- `request_limits.py`: shared MCP concurrency and upstream work budgets.
+- `test_stress.py`: offline stress/ranking/concurrency tests.
+- `smoke_stress.py`: synthetic live joint stress and perpetual unit check.
 - `test_position_builder.py`: offline regression tests.
 - `smoke_position_builder.py`: synthetic live integration check.
 - `test_analytics.py`: mocked analytics and data-quality regression tests.
@@ -142,6 +185,10 @@ Development verification: see GitHub Actions for current offline tests, MCP tool
 ## Primary references
 
 - Deribit API: https://docs.deribit.com/
+- Position Builder API: https://pb.deribit.com/docs
+- Inverse option valuation: https://support.deribit.com/hc/en-us/articles/31424939096093-Inverse-Options
+- Inverse perpetual: https://support.deribit.com/hc/en-us/articles/31424954847133-Inverse-Perpetual
+- Margin model definitions: https://support.deribit.com/hc/en-us/articles/25944811317149-Margin-types-and-usage
 - DVOL history: https://docs.deribit.com/api-reference/market-data/public-get_volatility_index_data
 - Index chart history: https://docs.deribit.com/api-reference/market-data/public-get_index_chart_data
 - Option summary: https://docs.deribit.com/api-reference/market-data/public-get_book_summary_by_currency
