@@ -28,13 +28,37 @@ PUBLIC_KEY = Path('/etc/deribit-account/oauth-public.pem')
 METADATA_PATH = '/.well-known/oauth-protected-resource'
 MAX_TOKEN_LENGTH = 8192
 AUTH_LOG = logging.getLogger('uvicorn.error')
-REQUIRED_CLAIMS = ('iss','aud','exp','iat','sub','client_id','jti','scope','preferred_username')
+REQUIRED_CLAIMS = ('iss','aud','exp','iat','sub','client_id','jti','preferred_username')
 
 
 def reject(reason):
     # Only fixed diagnostic codes, never a token, claim value or exception text.
     AUTH_LOG.warning('Deribit OAuth rejected: %s', reason)
     return None
+
+
+def granted_scopes(claims):
+    """Normalize signed scope (RFC 9068) or Authelia's scp array.
+
+    Never infer a permission from the registered client's allowed scopes.
+    If both claims are present they must agree; malformed/absent claims fail.
+    """
+    parsed = []
+    if 'scope' in claims:
+        value = claims['scope']
+        if not isinstance(value, str) or not value.strip():
+            return None
+        parsed.append(value.split())
+    if 'scp' in claims:
+        value = claims['scp']
+        if (not isinstance(value, list) or not value
+                or any(not isinstance(s, str) or not s
+                       or any(ch.isspace() for ch in s) for s in value)):
+            return None
+        parsed.append(value)
+    if not parsed or any(set(p) != set(parsed[0]) for p in parsed[1:]):
+        return None
+    return parsed[0]
 
 
 class OwnerTokenVerifier:
@@ -64,15 +88,16 @@ class OwnerTokenVerifier:
             if claims['preferred_username'] != OWNER:
                 return reject('wrong_owner')
             if (not isinstance(claims['sub'],str) or not claims['sub']
-                    or not isinstance(claims['jti'],str) or not claims['jti']
-                    or not isinstance(claims['scope'],str)):
-                return reject('invalid_subject_jti_or_scope_format')
+                    or not isinstance(claims['jti'],str) or not claims['jti']):
+                return reject('invalid_subject_or_jti')
             # Access token lifetime is intentionally short. Reject malformed or
             # unexpectedly long-lived credentials even if cryptographically signed.
             iat, exp = claims['iat'], claims['exp']
             if type(iat) is not int or type(exp) is not int or not 0 < exp-iat <= 3600:
                 return reject('invalid_token_lifetime')
-            scopes = claims['scope'].split()
+            scopes = granted_scopes(claims)
+            if scopes is None:
+                return reject('missing_invalid_or_conflicting_scope_claims')
             if not set(SCOPES).issubset(scopes):
                 return reject('missing_required_scopes')
             return AccessToken(token=token,client_id=CLIENT_ID,subject=claims['sub'],
