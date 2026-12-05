@@ -27,6 +27,14 @@ SCOPES = ('openid', 'profile')
 PUBLIC_KEY = Path('/etc/deribit-account/oauth-public.pem')
 METADATA_PATH = '/.well-known/oauth-protected-resource'
 MAX_TOKEN_LENGTH = 8192
+AUTH_LOG = logging.getLogger('uvicorn.error')
+REQUIRED_CLAIMS = ('iss','aud','exp','iat','sub','client_id','jti','scope','preferred_username')
+
+
+def reject(reason):
+    # Only fixed diagnostic codes, never a token, claim value or exception text.
+    AUTH_LOG.warning('Deribit OAuth rejected: %s', reason)
+    return None
 
 
 class OwnerTokenVerifier:
@@ -39,34 +47,43 @@ class OwnerTokenVerifier:
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if not isinstance(token, str) or not 1 <= len(token) <= MAX_TOKEN_LENGTH:
-            return None
+            return reject('invalid_token_length')
         try:
             header = jwt.get_unverified_header(token)
             # Do not accept OIDC ID tokens or algorithm/key selection by a caller.
-            if (header.get('alg') != 'RS256'
-                    or str(header.get('typ','')).lower() not in ('at+jwt','application/at+jwt')
-                    or any(k in header for k in ('jku','jwk','x5u','crit'))):
-                return None
+            if header.get('alg') != 'RS256':
+                return reject('unexpected_signing_algorithm')
+            if str(header.get('typ','')).lower() not in ('at+jwt','application/at+jwt'):
+                return reject('not_jwt_access_token_type')
+            if any(k in header for k in ('jku','jwk','x5u','crit')):
+                return reject('untrusted_token_header')
             claims = jwt.decode(token, self.key, algorithms=['RS256'], issuer=ISSUER,
-                audience=RESOURCE, options={'require':['iss','aud','exp','iat','sub','client_id','jti','scope','preferred_username']})
-            if claims['client_id'] != CLIENT_ID or claims['preferred_username'] != OWNER:
-                return None
+                audience=RESOURCE, options={'require':list(REQUIRED_CLAIMS)})
+            if claims['client_id'] != CLIENT_ID:
+                return reject('wrong_oauth_client')
+            if claims['preferred_username'] != OWNER:
+                return reject('wrong_owner')
             if (not isinstance(claims['sub'],str) or not claims['sub']
                     or not isinstance(claims['jti'],str) or not claims['jti']
                     or not isinstance(claims['scope'],str)):
-                return None
+                return reject('invalid_subject_jti_or_scope_format')
             # Access token lifetime is intentionally short. Reject malformed or
             # unexpectedly long-lived credentials even if cryptographically signed.
             iat, exp = claims['iat'], claims['exp']
             if type(iat) is not int or type(exp) is not int or not 0 < exp-iat <= 3600:
-                return None
+                return reject('invalid_token_lifetime')
             scopes = claims['scope'].split()
             if not set(SCOPES).issubset(scopes):
-                return None
+                return reject('missing_required_scopes')
             return AccessToken(token=token,client_id=CLIENT_ID,subject=claims['sub'],
                 scopes=scopes,expires_at=exp,resource=RESOURCE,claims={'iss':ISSUER})
-        except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError):
-            return None
+        except jwt.MissingRequiredClaimError as exc:
+            claim = exc.claim if exc.claim in REQUIRED_CLAIMS else 'other'
+            return reject('missing_claim:' + claim)
+        except jwt.PyJWTError as exc:
+            return reject(type(exc).__name__)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return reject('malformed_token')
 
 
 async def metadata(request):
@@ -83,6 +100,10 @@ class NoStore:
     def __init__(self, app):
         self.app=app
     async def __call__(self, scope, receive, send):
+        if scope.get('type') == 'http' and scope.get('path') == '/mcp':
+            headers = dict(scope.get('headers', []))
+            if not headers.get(b'authorization', b'').lower().startswith(b'bearer '):
+                AUTH_LOG.warning('Deribit OAuth rejected: missing_bearer_header')
         async def send_private(message):
             if message['type']=='http.response.start':
                 headers=[(k,v) for k,v in message.get('headers',[]) if k.lower() not in (b'cache-control',b'pragma')]
