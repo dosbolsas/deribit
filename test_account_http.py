@@ -59,6 +59,32 @@ class TokenTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(case=n):
                 self.assertIsNone(await verifier.verify_token(t))
 
+    async def test_authelia_scp_array(self):
+        verifier=auth.OwnerTokenVerifier(KEY.public_key())
+        value=await verifier.verify_token(token(
+            {'scp':['openid','profile','offline_access']},drop='scope'))
+        self.assertIsNotNone(value)
+        self.assertEqual(set(value.scopes),{'openid','profile','offline_access'})
+        value=await verifier.verify_token(token(
+            {'scp':['profile','openid','offline_access']}))
+        self.assertIsNotNone(value)
+
+    async def test_reject_bad_scp_claims(self):
+        verifier=auth.OwnerTokenVerifier(KEY.public_key())
+        bad=[
+            token({'scp':['openid']},drop='scope'),
+            token({'scp':'openid profile'},drop='scope'),
+            token({'scp':['openid profile']},drop='scope'),
+            token({'scp':['openid','profile',1]},drop='scope'),
+            token({'scp':[]},drop='scope'),
+            token({'scp':['openid','profile']}),
+            token({'scope':'openid','scp':['openid','profile']}),
+            token({'scp':['openid','profile']},drop='preferred_username'),
+        ]
+        for n,t in enumerate(bad):
+            with self.subTest(case=n):
+                self.assertIsNone(await verifier.verify_token(t))
+
     async def test_no_unsigned_or_symmetric_tokens(self):
         v=auth.OwnerTokenVerifier(KEY.public_key())
         self.assertIsNone(await v.verify_token(jwt.encode(BASE,'',algorithm='none',headers={'typ':'at+jwt'})))
@@ -118,6 +144,18 @@ class HTTPTests(unittest.TestCase):
                 self.assertEqual(data['summary']['equity_btc'],2.)
                 self.assertEqual(r.headers['cache-control'],'no-store')
                 reader.assert_called_once()
+
+    def test_authelia_scp_can_list_tools(self):
+        h={**HEADERS,'Authorization':'Bearer '+token(
+            {'scp':['openid','profile']},drop='scope')}
+        with self.client() as c,patch.object(account,'read_account') as reader:
+            r=c.post('/mcp',json=INIT,headers=h)
+            self.assertEqual(r.status_code,200,r.text)
+            r=c.post('/mcp',json=LIST,headers=h)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual({t['name'] for t in r.json()['result']['tools']},{
+                'get_account_summary','get_account_positions','get_account_snapshot'})
+            reader.assert_not_called()
 
     def test_invalid_origin_rejected(self):
         with self.client() as c:
