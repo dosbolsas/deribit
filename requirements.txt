@@ -3,3 +3,4 @@ httpx>=0.27,<1
 pydantic>=2.11,<3
 PyJWT[crypto]>=2.10.1,<3
 argon2-cffi>=23.1,<26
+jsonschema>=4.22,<5
