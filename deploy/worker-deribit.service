@@ -1,0 +1,22 @@
+[Unit]
+Description=Read-only Deribit module for Worker
+
+[Service]
+User=deribit-account
+Group=worker-deribit
+SupplementaryGroups=deribit-account
+WorkingDirectory=/opt/worker-deribit
+ExecStart=/opt/worker-deribit/.venv/bin/python -m uvicorn worker_deribit_backend:app --uds /run/worker-deribit/mcp.sock --no-access-log --no-proxy-headers
+RuntimeDirectory=worker-deribit
+RuntimeDirectoryMode=0750
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
