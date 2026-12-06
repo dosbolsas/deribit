@@ -4,6 +4,9 @@ Authelia issues tokens; PyJWT verifies RFC 9068 access tokens. This service is
 NOT an authorization server and cannot accept a password or Deribit key over HTTP.
 """
 import logging
+import os
+import re
+from urllib.parse import urlsplit
 from pathlib import Path
 
 import jwt
@@ -19,7 +22,12 @@ import uvicorn
 
 import private_server as private
 
-ISSUER = 'https://account.ricadel.com'
+ISSUER = os.environ.get('DERIBIT_OAUTH_ISSUER', 'https://account.ricadel.com')
+# Trusted operator configuration only: one exact HTTPS DNS origin, no URL paths,
+# credentials, ports, wildcard hosts, fragments or request-derived issuer.
+if not re.fullmatch(r'https://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}', ISSUER):
+    raise ValueError('DERIBIT_OAUTH_ISSUER must be an exact HTTPS DNS origin.')
+HOSTNAME = urlsplit(ISSUER).hostname
 RESOURCE = ISSUER + '/mcp'
 CLIENT_ID = 'deribit-account-chatgpt'
 OWNER = 'owner'
@@ -138,24 +146,30 @@ class NoStore:
         await self.app(scope,receive,send_private)
 
 
-def build_server(verifier):
-    mcp=FastMCP('Deribit Account', instructions=private.mcp.instructions,
+def build_server(verifier, *, unified=False):
+    if unified:
+        import home_registry
+    mcp=FastMCP('Home' if unified else 'Deribit Account',
+        instructions=home_registry.SERVER_INSTRUCTIONS if unified else private.mcp.instructions,
         host='127.0.0.1',port=8788,stateless_http=True,json_response=True,
         log_level='WARNING',max_request_body_size=65536,
         auth=AuthSettings(issuer_url=ISSUER,resource_server_url=RESOURCE,
                           required_scopes=list(SCOPES),validate_token_resource=True),
         token_verifier=verifier,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
-            allowed_hosts=['account.ricadel.com','account.ricadel.com:443','127.0.0.1:8788'],
+            allowed_hosts=[HOSTNAME, HOSTNAME+':443','127.0.0.1:8788'],
             allowed_origins=[ISSUER,'https://chatgpt.com']))
-    for fn in (private.get_account_summary,private.get_account_positions,private.get_account_snapshot):
-        mcp.add_tool(fn,annotations=private.READ,
-            meta={'securitySchemes':[{'type':'oauth2','scopes':list(SCOPES)}]})
+    if unified:
+        home_registry.register_home_tools(mcp, SCOPES)
+    else:
+        for fn in (private.get_account_summary,private.get_account_positions,private.get_account_snapshot):
+            mcp.add_tool(fn,annotations=private.READ,
+                meta={'securitySchemes':[{'type':'oauth2','scopes':list(SCOPES)}]})
     return mcp
 
 
-def build_app(verifier):
-    app=build_server(verifier).streamable_http_app()
+def build_app(verifier, *, unified=False):
+    app=build_server(verifier, unified=unified).streamable_http_app()
     # Canonical resource metadata at both the RFC 9728 path and root fallback.
     for path in (METADATA_PATH,METADATA_PATH+'/mcp'):
         app.router.routes.insert(0,Route(path,metadata,methods=['GET']))
@@ -166,7 +180,7 @@ def build_app(verifier):
 def main():
     # Missing/malformed trusted public key prevents the service from starting.
     key=serialization.load_pem_public_key(PUBLIC_KEY.read_bytes())
-    app=build_app(OwnerTokenVerifier(key))
+    app=build_app(OwnerTokenVerifier(key), unified=os.environ.get('DERIBIT_HOME_GATEWAY') == '1')
     logging.getLogger('mcp').setLevel(logging.WARNING)
     uvicorn.run(app,host='127.0.0.1',port=8788,access_log=False,log_level='warning',
                 proxy_headers=False,server_header=False)
