@@ -16,7 +16,7 @@ from argon2 import PasswordHasher
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from account_http import CLIENT_ID, ISSUER, OWNER, RESOURCE
+from account_http import CLIENT_ID, ISSUER, HOSTNAME, OWNER, RESOURCE
 
 LOGIN_DIR=Path('/etc/deribit-login')
 STATE_DIR=Path('/var/lib/deribit-login')
@@ -38,10 +38,10 @@ def build_config(private_pem,client_hash,redirect_uri,random_secret=secrets.toke
         'authentication_backend': {'password_reset':{'disable':True},
             'password_change':{'disable':True},
             'file':{'path':str(LOGIN_DIR/'users.yml')}},
-        'access_control':{'default_policy':'deny','rules':[{'domain':'account.ricadel.com','policy':'deny'}]},
+        'access_control':{'default_policy':'deny','rules':[{'domain':HOSTNAME,'policy':'deny'}]},
         'session':{'secret':random_secret(32),'name':'deribit_account_session',
             'expiration':'1h','inactivity':'10m','remember_me':'0',
-            'cookies':[{'domain':'account.ricadel.com','authelia_url':ISSUER}]},
+            'cookies':[{'domain':HOSTNAME,'authelia_url':ISSUER}]},
         'storage':{'encryption_key':random_secret(32),'local':{'path':str(STATE_DIR/'db.sqlite3')}},
         'notifier':{'filesystem':{'filename':str(STATE_DIR/'notification.txt')}},
         'regulation':{'max_retries':5,'find_time':'2m','ban_time':'15m'},
@@ -63,7 +63,7 @@ def build_config(private_pem,client_hash,redirect_uri,random_secret=secrets.toke
                 'authorization_policy':'owner_only','claims_policy':'owner_claims',
                 'consent_mode':'explicit','require_pkce':True,'pkce_challenge_method':'S256',
                 'access_token_signed_response_alg':'RS256',
-                'token_endpoint_auth_method':'client_secret_basic'}],
+                'token_endpoint_auth_method':'client_secret_post'}],
         }},
     }
 
@@ -105,7 +105,7 @@ def main():
         serialization.PublicFormat.SubjectPublicKeyInfo)
     config=build_config(private_pem,ph.hash(client_secret),args.redirect_uri)
     users={'users':{OWNER:{'displayname':'Deribit Account Owner','password':ph.hash(password),
-                          'email':'owner@account.ricadel.com','groups':['owner']}}}
+                          'email':'owner@'+HOSTNAME,'groups':['owner']}}}
     # JSON is a YAML subset. Store only digests in the provider configuration.
     write_new(files[0],(json.dumps(config,indent=2)+'\n').encode(),login_gid,0o640)
     write_new(files[1],(json.dumps(users,indent=2)+'\n').encode(),login_gid,0o640)
